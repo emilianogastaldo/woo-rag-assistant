@@ -1,0 +1,51 @@
+name: Deploy demo VPS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: demo-vps
+  cancel-in-progress: false
+
+jobs:
+  verify-ci:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verifica CI sul commit da pubblicare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          successful_runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success" --jq '.total_count')"
+          if [ "$successful_runs" -lt 1 ]; then
+            echo "Attendi il completamento della CI su questo commit di main."
+            exit 1
+          fi
+
+  deploy:
+    needs: verify-ci
+    runs-on: ubuntu-24.04
+    environment:
+      name: demo-vps
+      url: https://demo.emilianogastaldo.it/
+    steps:
+      - name: Pubblica FastAPI sul VPS
+        env:
+          DEMO_SSH_KEY: ${{ secrets.DEMO_SSH_KEY }}
+          DEMO_KNOWN_HOSTS: ${{ secrets.DEMO_KNOWN_HOSTS }}
+        run: |
+          test -n "$DEMO_SSH_KEY"
+          test -n "$DEMO_KNOWN_HOSTS"
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          umask 077
+          printf '%s\n' "$DEMO_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DEMO_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=20 \
+            ubuntu@vps-b80b7b52.vps.ovh.net "$GITHUB_SHA"
