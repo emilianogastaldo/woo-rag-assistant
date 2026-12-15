@@ -101,8 +101,9 @@ def test_la_firma_del_tool_ordini_non_espone_il_customer_id():
 
 
 def test_il_prompt_non_contiene_il_customer_id():
+    other_customer = Session(email=SESSION.email, customer_id=34)
     prompt = system_prompt(SESSION)
-    assert "12" not in prompt
+    assert prompt == system_prompt(other_customer)
     assert SESSION.email not in prompt
 
 
