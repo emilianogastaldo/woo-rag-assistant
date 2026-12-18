@@ -363,7 +363,7 @@
     const recentlySent = marker === "pending" && Date.now() - Number(timestamp) < 6000;
     const pending = state.wpAuthenticated && (data.pending || (recentlySent && retry < 2));
     state.pointerVersion = pending ? null : pointer;
-    if (!pending || retry === 0) {
+    if (!data.pending || retry === 0) {
       log.replaceChildren();
       addMessage("bot", GREETING);
       data.turns.forEach(turn => {
