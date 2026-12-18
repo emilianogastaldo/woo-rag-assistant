@@ -450,7 +450,7 @@ per non registrare query string; configurare allo stesso modo eventuali proxy.
 Inviare `POST /chat` con `{"message":"...","conversation_id":null}` per iniziare;
 nei turni successivi usare il `conversation_id` della risposta. Il server rifiuta
 `history`, ruoli e qualsiasi altro campo extra con 422 senza riflettere il payload.
-Il token della demo locale resta in memoria. In WordPress, il widget ospite
+Il token della demo locale resta in memoria. In WordPress, il widget
 conserva nel browser solo il riferimento alla conversazione. Login e logout
 azzerano il contenuto visibile e scartano le risposte pendenti della sessione
 precedente.
@@ -505,9 +505,12 @@ riavvio/reload del backend conserva history, owner, scadenza assoluta e contator
 dei turni. Compose monta il volume `conversation_state`; nell'avvio Python locale
 `CONVERSATION_DB_PATH` indica il file (default `state/conversations.sqlite3`).
 La ripresa richiede il `conversation_id` e la stessa sessione valida.
-In WordPress, il widget ospite usa `GET /chat/{conversation_id}` tramite il
+In WordPress, il widget usa `GET /chat/{conversation_id}` tramite il
 bridge per recuperare messaggi, fonti e schede prodotto quando si apre la chat
-su un'altra pagina o scheda dello stesso browser.
+su un'altra pagina o scheda dello stesso browser. Un cliente autenticato
+riprende solo la conversazione aperta nella stessa sessione WordPress. Se
+un turno è in corso al cambio pagina, il widget recupera la risposta appena
+il backend la salva.
 
 Avviare un solo worker: un lock POSIX sul database impedisce a due processi di
 usare contemporaneamente lo stesso store. Cache e rate limiter restano in memoria

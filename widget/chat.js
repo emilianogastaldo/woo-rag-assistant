@@ -21,6 +21,7 @@
   const LEFT = script && script.dataset.position === "left";
   const WP_NONCE = script && script.dataset.wpNonce;
   const GUEST_CHAT = "woo-rag:guest:" + API;
+  const ACCOUNT_CHAT = "woo-rag:account:" + API;
   const GREETING =
     "Ciao! Posso aiutarti su prodotti, spedizioni e resi. Per lo stato di un ordine serve l'accesso.";
 
@@ -33,7 +34,9 @@
     epoch: 0,
     wpSessionKey: null,
     wpAuthenticated: false,
-    guestVersion: null,
+    pointerVersion: null,
+    historyTimer: null,
+    historyRequest: 0,
   };
 
   const STYLES = `
@@ -286,21 +289,37 @@
 
   function resetConversation(note) {
     state.conversationId = null;
+    state.pointerVersion = null;
+    clearTimeout(state.historyTimer);
+    if (!state.busy) status.textContent = "";
     state.epoch += 1;
     log.replaceChildren();
     addMessage("bot", note);
   }
 
-  function guestPointer() {
-    try { return window.localStorage.getItem(GUEST_CHAT); }
-    catch (_) { return null; }
+  function storageKey() {
+    return state.wpAuthenticated ? ACCOUNT_CHAT : GUEST_CHAT;
   }
 
-  function saveGuestPointer(value) {
-    state.guestVersion = value;
+  function chatPointer() {
     try {
-      if (value) window.localStorage.setItem(GUEST_CHAT, value);
-      else window.localStorage.removeItem(GUEST_CHAT);
+      const value = window.localStorage.getItem(storageKey());
+      if (!state.wpAuthenticated) return value;
+      const prefix = state.wpSessionKey + "|";
+      return value?.startsWith(prefix) ? value.slice(prefix.length) : null;
+    } catch (_) { return null; }
+  }
+
+  function savePointer(value) {
+    state.pointerVersion = value;
+    try {
+      const key = storageKey();
+      if (value) {
+        const prefix = state.wpAuthenticated ? state.wpSessionKey + "|" : "";
+        window.localStorage.setItem(key, prefix + value);
+      } else if (chatPointer()) {
+        window.localStorage.removeItem(key);
+      }
     } catch (_) { /* Continue with the in-page conversation if storage is blocked. */ }
   }
 
@@ -310,37 +329,60 @@
     addProducts(data.products);
   }
 
-  async function restoreGuest(allowBusy = false) {
-    if (state.wpSessionKey !== "guest") return;
-    const pointer = guestPointer();
-    if (!pointer || pointer === state.guestVersion) return;
-    const id = pointer.split(":")[0];
+  async function restoreConversation(allowBusy = false, retry = 0) {
+    if (!state.wpSessionKey) return;
+    const pointer = chatPointer();
+    if (!pointer || pointer === state.pointerVersion) {
+      if (retry && !state.busy) status.textContent = "";
+      return;
+    }
+    const [id, timestamp, marker] = pointer.split(":");
     if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return;
     const epoch = state.epoch;
+    const request = ++state.historyRequest;
+    const isCurrent = () => epoch === state.epoch && request === state.historyRequest &&
+      pointer === chatPointer() && (allowBusy || !state.busy);
     const response = await fetch(API + "/chat/" + id, {
       credentials: "include",
       headers: { "X-WP-Nonce": WP_NONCE },
       cache: "no-store",
     });
     const data = response.ok ? await response.json() : null;
-    if (epoch !== state.epoch || pointer !== guestPointer() || (state.busy && !allowBusy)) return;
-    if (await loadConfig() || epoch !== state.epoch || pointer !== guestPointer() ||
-        (state.busy && !allowBusy)) return;
+    if (!isCurrent() || await loadConfig() || !isCurrent()) return;
 
     if ([401, 403, 404].includes(response.status)) {
-      saveGuestPointer(null);
+      savePointer(null);
       if (state.conversationId === id) resetConversation(GREETING);
       return;
     }
-    if (!response.ok) return;
+    if (!response.ok) {
+      if (!state.busy) status.textContent = "";
+      return;
+    }
     state.conversationId = id;
-    state.guestVersion = pointer;
-    log.replaceChildren();
-    addMessage("bot", GREETING);
-    data.turns.forEach(turn => {
-      addMessage("user", turn.message);
-      addReply(turn);
-    });
+    const recentlySent = marker === "pending" && Date.now() - Number(timestamp) < 6000;
+    const pending = state.wpAuthenticated && (data.pending || (recentlySent && retry < 2));
+    state.pointerVersion = pending ? null : pointer;
+    if (!pending || retry === 0) {
+      log.replaceChildren();
+      addMessage("bot", GREETING);
+      data.turns.forEach(turn => {
+        addMessage("user", turn.message);
+        addReply(turn);
+      });
+    }
+
+    clearTimeout(state.historyTimer);
+    if (pending && state.open && !state.busy && retry < 12) {
+      status.textContent = "Sto recuperando la risposta…";
+      state.historyTimer = setTimeout(() => {
+        if (state.open && !state.busy && epoch === state.epoch) {
+          restoreConversation(false, retry + 1).catch(() => { status.textContent = ""; });
+        }
+      }, 3000);
+    } else if (!state.busy) {
+      status.textContent = "";
+    }
   }
 
   async function loadConfig() {
@@ -359,7 +401,9 @@
       const changed = state.wpSessionKey !== null && state.wpSessionKey !== config.session_key;
       state.wpSessionKey = config.session_key;
       state.wpAuthenticated = config.authenticated;
-      if (config.authenticated && guestPointer()) saveGuestPointer(null);
+      if (config.authenticated) {
+        try { window.localStorage.removeItem(GUEST_CHAT); } catch (_) { /* Storage blocked. */ }
+      }
       accountLink.hidden = config.authenticated;
       logoutLink.hidden = !config.authenticated;
       accountLink.href = config.login_url;
@@ -425,9 +469,16 @@
         return;
       }
     }
+    const sessionKey = state.wpSessionKey;
     // A temporary history read failure still allows the existing chat to be used.
-    await restoreGuest(true).catch(() => {});
+    await restoreConversation(true).catch(() => {});
+    if (state.wpSessionKey !== sessionKey) return;
     const epoch = state.epoch;
+    let pendingPointer = null;
+    if (state.wpAuthenticated && state.conversationId) {
+      pendingPointer = state.conversationId + ":" + Date.now() + ":pending";
+      savePointer(pendingPointer);
+    }
     addMessage("user", message);
     const headers = { "Content-Type": "application/json" };
     if (state.token) headers.Authorization = "Bearer " + state.token;
@@ -438,6 +489,7 @@
         method: "POST",
         headers: headers,
         credentials: "include",
+        keepalive: Boolean(state.wpAuthenticated && state.conversationId),
         body: JSON.stringify({ message: message, conversation_id: state.conversationId }),
       });
       if (epoch !== state.epoch) return;
@@ -453,8 +505,8 @@
           addMessage("error", "La chat sta rispondendo in un'altra scheda. Riprova tra poco.");
           return;
         }
-        if (state.wpSessionKey === "guest" && guestPointer() === state.guestVersion) {
-          saveGuestPointer(null);
+        if (state.wpSessionKey && chatPointer() === state.pointerVersion) {
+          savePointer(null);
         }
         resetConversation("Conversazione scaduta o conclusa: invia di nuovo la domanda.");
         return;
@@ -478,13 +530,17 @@
       }
       if (epoch !== state.epoch) return;
       state.conversationId = data.conversation_id;
-      if (state.wpSessionKey === "guest") {
-        saveGuestPointer(data.conversation_id + ":" + Date.now());
+      if (state.wpSessionKey) {
+        savePointer(data.conversation_id + ":" + Date.now());
       }
       addReply(data);
     } catch (error) {
       if (epoch !== state.epoch) return;
       addMessage("error", "L'assistente non è disponibile. Riprova tra poco.");
+    } finally {
+      if (pendingPointer && sessionKey === state.wpSessionKey && chatPointer() === pendingPointer) {
+        savePointer(pendingPointer.split(":").slice(0, 2).join(":"));
+      }
     }
   }
 
@@ -495,8 +551,12 @@
     launcher.setAttribute("aria-label", state.open ? "Chiudi la chat di assistenza" : "Apri la chat di assistenza");
     if (state.open) {
       input.focus();
-      configReady.then(() => restoreGuest()).catch(() => {});
-    } else launcher.focus();
+      configReady.then(() => restoreConversation()).catch(() => {});
+    } else {
+      clearTimeout(state.historyTimer);
+      if (!state.busy) status.textContent = "";
+      launcher.focus();
+    }
   }
 
   launcher.addEventListener("click", function () { setOpen(!state.open); });
@@ -529,8 +589,8 @@
     // Shared browsers serialize the first request too, before a guest cookie exists.
     try {
       await configReady;
-      const locks = state.wpSessionKey === "guest" && window.navigator?.locks;
-      if (locks) await locks.request(GUEST_CHAT, () => ask(message));
+      const locks = state.wpSessionKey && window.navigator?.locks;
+      if (locks) await locks.request(storageKey(), () => ask(message));
       else await ask(message);
     } finally {
       state.busy = false;
@@ -549,11 +609,11 @@
   if (WP_NONCE && window.addEventListener) {
     ["focus", "pageshow"].forEach(event => window.addEventListener(event, () => {
       loadConfig()
-        .then(() => { if (state.open && !state.busy) return restoreGuest().catch(() => {}); })
+        .then(() => { if (state.open && !state.busy) return restoreConversation().catch(() => {}); })
         .catch(error => expiredSession(error.message));
     }));
     window.addEventListener("storage", event => {
-      if (event.key === GUEST_CHAT && state.open && !state.busy) restoreGuest().catch(() => {});
+      if (event.key === storageKey() && state.open && !state.busy) restoreConversation().catch(() => {});
     });
   }
 })();

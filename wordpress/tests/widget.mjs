@@ -57,7 +57,7 @@ async function fetch(url, options) {
   return response;
 }
 vm.runInNewContext(readFileSync(new URL('../../widget/chat.js', import.meta.url), 'utf8'), {
-  document, window: { addEventListener: (event, callback) => { events[event] = callback; } }, fetch, URL,
+  document, setTimeout, clearTimeout, window: { addEventListener: (event, callback) => { events[event] = callback; } }, fetch, URL,
 });
 const walk = node => [node, ...(node.children || []).flatMap(walk)];
 const find = predicate => walk(document.body).find(predicate);
@@ -238,7 +238,7 @@ console.log('PASS: WP widget keyboard/focus, live status, safe sources/cards/err
 for (const dataset of [{ color: 'red;display:none', position: 'bad' }, {}]) {
   const isolated = { ...document, head: new Element('head'), body: new Element('body'), currentScript: { dataset } };
   vm.runInNewContext(readFileSync(new URL('../../widget/chat.js', import.meta.url), 'utf8'), {
-    document: isolated, window: { addEventListener() {} }, fetch: async () => result(200, {}), URL,
+    document: isolated, setTimeout, clearTimeout, window: { addEventListener() {} }, fetch: async () => result(200, {}), URL,
   });
   assert.ok(!isolated.head.children[0].textContent.includes('red;display:none'));
   assert.ok(!isolated.head.children[0].textContent.includes('left:24px;right:auto'));
@@ -255,7 +255,10 @@ const sharedId = 'c'.repeat(43);
 const sharedTurns = [];
 const sentIds = [];
 let guestExpired = false;
-let loggedIn = false;
+let accountSession = null;
+let pendingReply, signalPost, holdNext = false;
+const accountId = 'd'.repeat(43);
+const accountTurns = [];
 const source = { title: 'Catalogo', url: 'https://store.test/catalogo', chunk_ids: [chunk] };
 const product = { id: 44, name: 'Borraccia', url: 'https://store.test/borraccia',
   type: 'simple', price: '9.00', currency: 'EUR', stock_status: 'instock' };
@@ -264,17 +267,32 @@ function openTab() {
   const page = { ...document, head: new Element('head'), body: new Element('body') };
   const pageEvents = {};
   vm.runInNewContext(readFileSync(new URL('../../widget/chat.js', import.meta.url), 'utf8'), {
-    document: page, URL, window: { localStorage, addEventListener: (key, fn) => { pageEvents[key] = fn; } },
+    document: page, URL, setTimeout: fn => setTimeout(fn, 10), clearTimeout,
+    window: { localStorage, addEventListener: (key, fn) => { pageEvents[key] = fn; } },
     fetch: async (url, options) => {
       if (url.endsWith('/session/config')) return result(200, {
-        wordpress: true, session_key: loggedIn ? 'private-session' : 'guest', authenticated: loggedIn,
+        wordpress: true, session_key: accountSession || 'guest', authenticated: Boolean(accountSession),
       });
       if (url.endsWith('/chat/' + sharedId)) {
         return guestExpired ? result(404, {}) : result(200, { turns: [...sharedTurns] });
       }
+      if (url.endsWith('/chat/' + accountId)) {
+        assert.equal(accountSession, 'private-session', 'only the matching session reads history');
+        return result(200, { turns: [...accountTurns], pending: Boolean(pendingReply) });
+      }
       const { message, conversation_id } = JSON.parse(options.body);
       sentIds.push(conversation_id);
       const turn = { message, reply: 'Consiglio [' + chunk + ']', sources: [source], products: [product] };
+      if (accountSession) {
+        if (holdNext) {
+          holdNext = false;
+          assert.equal(options.keepalive, true, 'the browser can finish a known turn after navigation');
+          await new Promise(resolve => { pendingReply = resolve; signalPost(); });
+          pendingReply = null;
+        }
+        accountTurns.push(turn);
+        return result(200, { ...turn, conversation_id: accountId });
+      }
       sharedTurns.push(turn);
       return result(200, { ...turn, conversation_id: sharedId });
     },
@@ -314,10 +332,40 @@ assert.ok(!text(newTab.log).includes('Consigliami un prodotto'));
 
 guestExpired = false;
 await newTab.submit('Ancora un consiglio');
-loggedIn = true;
+accountSession = "private-session";
 const accountTab = openTab();
 accountTab.open();
 await tick();
 assert.ok(!text(accountTab.log).includes('Ancora un consiglio'));
 assert.equal(sharedStorage.size, 0);
 console.log('PASS: guest chat, citations and products restore in a new tab; expired pointers and login clear access');
+
+await accountTab.submit('Quanti ordini ho fatto?');
+assert.equal(sentIds.at(-1), null);
+holdNext = true;
+const requestStarted = new Promise(resolve => { signalPost = resolve; });
+const finished = accountTab.submit('Quanti prodotti ho comprato?');
+await requestStarted;
+assert.equal(sentIds.at(-1), accountId);
+const shopReload = openTab();
+shopReload.open();
+await tick();
+assert.ok(text(shopReload.log).includes('Quanti ordini ho fatto?'));
+assert.ok(!text(shopReload.log).includes('Quanti prodotti ho comprato?'));
+pendingReply();
+await finished;
+for (let retry = 0; retry < 20 && !text(shopReload.log).includes('Quanti prodotti ho comprato?'); retry++) {
+  await new Promise(resolve => setTimeout(resolve, 10));
+}
+assert.ok(text(shopReload.log).includes('Quanti prodotti ho comprato?'));
+assert.ok(![...sharedStorage.values()].some(value => value.includes('Quanti')));
+
+accountSession = 'other-private-session';
+const otherAccountTab = openTab();
+otherAccountTab.open();
+await tick();
+assert.ok(!text(otherAccountTab.log).includes('Quanti'), 'another login never restores the transcript');
+shopReload.pageEvents.focus();
+await tick();
+assert.ok(!text(shopReload.log).includes('Quanti'), 'switching accounts clears the visible transcript');
+console.log('PASS: authenticated history survives navigation and retrieves a pending reply in the same session');
