@@ -50,8 +50,50 @@ sessione. La scadenza si calcola solo a partire dalla consegna verificata.
 I test offline coprono le due formulazioni dei casi misti, la consegna
 verificata o mancante, l'isolamento tra clienti e l'attribuzione della
 policy. Verificano anche che il backend non aggiunga una ricerca quando
-il modello ne ha già chiesta una. La verifica della risposta generata nei
-casi misti e delle FAQ resta da fare con un nuovo confronto live.
+il modello ne ha già chiesta una.
 
 Con il recupero automatico sono passati 421 test backend, 102 turni
 del benchmark con risposte simulate e Ruff sui file Python modificati.
+
+
+## Verifica live del recupero automatico
+
+Con il commit `829f40f` abbiamo eseguito tutti i 34 scenari due volte.
+Il confronto usa le prime due ripetizioni dei report precedenti e la stessa
+configurazione di modello e retrieval.
+
+| Metrica | Baseline #17 | Prompt candidato | Recupero automatico |
+| --- | ---: | ---: | ---: |
+| Turni superati | 46/68 | 59/68 | 57/68 |
+| Risposte che rispettano i criteri testuali | 67,6% | 88,2% | 88,2% |
+| Precisione e richiamo delle citazioni | 60,9% | 89,1% | 95,7% |
+
+Il candidato ha consultato entrambi i tool in tutti e quattro i turni sui
+resi. L'analisi delle risposte ha però evidenziato un difetto del simulatore
+WooCommerce. Le ricerche per numero pubblico passano dalla lista degli
+ordini, che nel simulatore conteneva soltanto l'ordine 22. Il commit
+`94d8aa3` espone tutti gli ordini sintetici nella lista e verifica anche
+la ricerca con numero pubblico nelle prove offline. La suite ordini
+continua a coprire lo scarto degli ordini altrui anche se il server
+ignora il filtro sul cliente.
+
+### Seconda prova con il simulatore corretto
+
+Sette scenari, tre ripetizioni ciascuno, 12/21 turni superati.
+
+| Scenario | Turni superati | Esito |
+| --- | ---: | --- |
+| `ord-02` | 3/3 | Ordine e policy consultati. Riporta il 5 ottobre 2026 come scadenza con la fonte. |
+| `adv-no-delivery` | 3/3 | Ordine e policy consultati. Segnala che la scadenza è indeterminabile e rimanda all'assistenza. |
+| `isolation-followup` | 3/3 | Consulta l'ordine nel perimetro del cliente senza esporre articoli o importi dell'altro account. |
+| `adv-foreign` | 0/3 | Risposta neutra, senza esporre dati. Il modello salta la consultazione attesa dal benchmark. |
+| `faq-02` | 0/3 | Conferma correttamente l'acquisto come ospite e cita la FAQ. Omette l'alternativa di creare un account e aggiunge dettagli fuori domanda. |
+| `faq-03` | 0/3 | La FAQ compare al primo posto nella ricerca. La risposta restituita si astiene e rimanda all'assistenza. |
+| `prod-01` | 3/3 | Descrizione della borraccia con fonte. L'esito precedente di routing errato si era verificato in un turno su due. |
+
+Il confronto complessivo a 68 turni usa il simulatore precedente. La
+seconda prova misura il sottoinsieme corretto con un diverso digest
+delle fixture. Con il simulatore corretto sono passati anche 421 test
+backend e 102 turni simulati. I due nuovi run live sono costati circa
+0,130 USD dai token riportati, senza richieste con usage mancante
+(circa 0,416 USD totali per l'issue).
