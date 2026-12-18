@@ -105,6 +105,12 @@ def test_chat_followup_after_lifespan_restart(tmp_path, monkeypatch, authenticat
         cookies = dict(client.cookies)
     with TestClient(main.app) as client:
         client.cookies.update(cookies)
+        restored = client.get("/chat/" + cid, headers=headers)
+        assert restored.status_code == 200
+        assert restored.json() == {"turns": [{
+            "message": "Spedite in Italia?", "reply": "Risposta sintetica",
+            "sources": [], "products": [],
+        }]}
         response = client.post(
             "/chat", json={"message": "E quanto costa?", "conversation_id": cid}, headers=headers
         )

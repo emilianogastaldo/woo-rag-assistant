@@ -19,10 +19,12 @@ class WP_REST_Response {
 }
 class Request {
     public $conversation_id = null;
+    public $method = "GET";
     public function __construct(public $body = '{"message":"21"}', public $nonce = 'nonce') {}
     public function get_header($name) { return $this->nonce; }
     public function get_body() { return $this->body; }
     public function get_json_params() { return json_decode($this->body, true); }
+    public function get_method() { return $this->method; }
     public function get_param($name) { return $this->conversation_id; }
 }
 $hooks = [];
@@ -135,18 +137,28 @@ check(!isset(wrag_chat(new Request())->headers['Set-Cookie']), 'no arbitrary coo
 $upstream['body'] = 'truncated';
 check(wrag_chat(new Request())->data['status'] === 502, 'bad upstream fails closed');
 $delete = new Request();
+$delete->method = 'DELETE';
 $delete->conversation_id = str_repeat('a', 43);
 $upstream['body'] = '';
 $upstream['status'] = 204;
 $_COOKIE['wrag_guest'] = 'guest.signature';
-$deleted = wrag_delete($delete);
+$deleted = wrag_conversation($delete);
 check($deleted->status === 204 && $deleted->data === null, 'empty deletion response accepted');
 check($forwarded[0] === 'http://backend.internal:8000/chat/' . $delete->conversation_id
     && $forwarded[1]['method'] === 'DELETE' && $forwarded[1]['body'] === '', 'fixed deletion target');
 check($forwarded[1]['headers']['Cookie'] === 'wrag_guest=guest.signature'
     && isset($forwarded[1]['headers']['X-WRAG-Visitor']), 'delete preserves guest ownership and quota');
+$read = new Request();
+$read->conversation_id = $delete->conversation_id;
+$upstream['body'] = '{"turns":[]}';
+$upstream['status'] = 200;
+$history = wrag_conversation($read);
+check($history->data === ['turns' => []] && $history->headers['Cache-Control'] === 'no-store, private',
+    'history forwarded without caching');
+check($forwarded[1]['method'] === 'GET' && $forwarded[1]['headers']['Cookie'] === 'wrag_guest=guest.signature',
+    'read preserves guest ownership');
 $delete->conversation_id = '../other';
-check(wrag_delete($delete)->data['status'] === 422, 'delete path injection rejected');
+check(wrag_conversation($delete)->data['status'] === 422, 'delete path injection rejected');
 putenv('WRAG_BRIDGE_SECRET=');
 check(wrag_permission(new Request())->data['status'] === 503, 'disabled without secret');
 echo "PASS: WP bridge synthetic permissions, assertions, guests, isolation and boundaries\n";

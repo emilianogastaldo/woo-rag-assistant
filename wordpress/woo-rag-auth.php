@@ -118,12 +118,12 @@ function wrag_chat($request) {
     return wrag_proxy('/chat', 'POST', $body);
 }
 
-function wrag_delete($request) {
+function wrag_conversation($request) {
     $id = $request->get_param('conversation_id');
     if (!is_string($id) || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $id)) {
         return new WP_Error('wrag_request', 'Richiesta non valida', ['status' => 422]);
     }
-    return wrag_proxy('/chat/' . $id, 'DELETE');
+    return wrag_proxy('/chat/' . $id, $request->get_method());
 }
 
 function wrag_proxy($path, $method, $body = null) {
@@ -179,7 +179,7 @@ add_action('rest_api_init', static function () {
         'methods' => 'POST', 'callback' => 'wrag_chat', 'permission_callback' => 'wrag_permission',
     ]);
     register_rest_route('woo-rag/v1', '/chat/(?P<conversation_id>[A-Za-z0-9_-]{43})', [
-        'methods' => 'DELETE', 'callback' => 'wrag_delete', 'permission_callback' => 'wrag_permission',
+        'methods' => ['GET', 'DELETE'], 'callback' => 'wrag_conversation', 'permission_callback' => 'wrag_permission',
     ]);
 });
 

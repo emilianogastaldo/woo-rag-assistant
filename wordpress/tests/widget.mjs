@@ -244,3 +244,80 @@ for (const dataset of [{ color: 'red;display:none', position: 'bad' }, {}]) {
   assert.ok(!isolated.head.children[0].textContent.includes('left:24px;right:auto'));
   assert.ok(walk(isolated.body).some(node => node.textContent === 'Assistente del negozio'));
 }
+
+const sharedStorage = new Map();
+const localStorage = {
+  getItem: key => sharedStorage.get(key) ?? null,
+  setItem: (key, value) => sharedStorage.set(key, value),
+  removeItem: key => sharedStorage.delete(key),
+};
+const sharedId = 'c'.repeat(43);
+const sharedTurns = [];
+const sentIds = [];
+let guestExpired = false;
+let loggedIn = false;
+const source = { title: 'Catalogo', url: 'https://store.test/catalogo', chunk_ids: [chunk] };
+const product = { id: 44, name: 'Borraccia', url: 'https://store.test/borraccia',
+  type: 'simple', price: '9.00', currency: 'EUR', stock_status: 'instock' };
+
+function openTab() {
+  const page = { ...document, head: new Element('head'), body: new Element('body') };
+  const pageEvents = {};
+  vm.runInNewContext(readFileSync(new URL('../../widget/chat.js', import.meta.url), 'utf8'), {
+    document: page, URL, window: { localStorage, addEventListener: (key, fn) => { pageEvents[key] = fn; } },
+    fetch: async (url, options) => {
+      if (url.endsWith('/session/config')) return result(200, {
+        wordpress: true, session_key: loggedIn ? 'private-session' : 'guest', authenticated: loggedIn,
+      });
+      if (url.endsWith('/chat/' + sharedId)) {
+        return guestExpired ? result(404, {}) : result(200, { turns: [...sharedTurns] });
+      }
+      const { message, conversation_id } = JSON.parse(options.body);
+      sentIds.push(conversation_id);
+      const turn = { message, reply: 'Consiglio [' + chunk + ']', sources: [source], products: [product] };
+      sharedTurns.push(turn);
+      return result(200, { ...turn, conversation_id: sharedId });
+    },
+  });
+  const locate = predicate => walk(page.body).find(predicate);
+  return {
+    pageEvents,
+    log: locate(node => node.className === 'wrag-log'),
+    open: () => locate(node => node.className === 'wrag-launcher').events.click(),
+    submit: async message => {
+      locate(node => node.tag === 'input').value = message;
+      await locate(node => node.tag === 'form').events.submit({ preventDefault() {} });
+    },
+  };
+}
+
+const shopTab = openTab();
+await shopTab.submit('Consigliami un prodotto');
+assert.deepEqual(sentIds, [null]);
+assert.match([...sharedStorage.values()][0], new RegExp('^' + sharedId + ':[0-9]+$'));
+const productTab = openTab();
+productTab.open();
+await tick();
+assert.ok(text(productTab.log).includes('Consigliami un prodotto'));
+assert.ok(walk(productTab.log).some(node => node.href === product.url));
+assert.ok(walk(productTab.log).some(node => node.href === source.url));
+await productTab.submit('E quanto costa?');
+assert.deepEqual(sentIds, [null, sharedId]);
+assert.ok(text(productTab.log).includes('E quanto costa?'));
+
+guestExpired = true;
+const newTab = openTab();
+newTab.open();
+await tick();
+assert.equal(sharedStorage.size, 0);
+assert.ok(!text(newTab.log).includes('Consigliami un prodotto'));
+
+guestExpired = false;
+await newTab.submit('Ancora un consiglio');
+loggedIn = true;
+const accountTab = openTab();
+accountTab.open();
+await tick();
+assert.ok(!text(accountTab.log).includes('Ancora un consiglio'));
+assert.equal(sharedStorage.size, 0);
+console.log('PASS: guest chat, citations and products restore in a new tab; expired pointers and login clear access');

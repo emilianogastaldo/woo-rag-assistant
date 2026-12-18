@@ -20,6 +20,9 @@
   const INK = luminance > 0.179 ? "#000" : "#fff";
   const LEFT = script && script.dataset.position === "left";
   const WP_NONCE = script && script.dataset.wpNonce;
+  const GUEST_CHAT = "woo-rag:guest:" + API;
+  const GREETING =
+    "Ciao! Posso aiutarti su prodotti, spedizioni e resi. Per lo stato di un ordine serve l'accesso.";
 
   const state = {
     open: false,
@@ -30,6 +33,7 @@
     epoch: 0,
     wpSessionKey: null,
     wpAuthenticated: false,
+    guestVersion: null,
   };
 
   const STYLES = `
@@ -287,6 +291,58 @@
     addMessage("bot", note);
   }
 
+  function guestPointer() {
+    try { return window.localStorage.getItem(GUEST_CHAT); }
+    catch (_) { return null; }
+  }
+
+  function saveGuestPointer(value) {
+    state.guestVersion = value;
+    try {
+      if (value) window.localStorage.setItem(GUEST_CHAT, value);
+      else window.localStorage.removeItem(GUEST_CHAT);
+    } catch (_) { /* Continue with the in-page conversation if storage is blocked. */ }
+  }
+
+  function addReply(data) {
+    addMessage("bot", data.reply, data.sources);
+    addSources(data.sources);
+    addProducts(data.products);
+  }
+
+  async function restoreGuest(allowBusy = false) {
+    if (state.wpSessionKey !== "guest") return;
+    const pointer = guestPointer();
+    if (!pointer || pointer === state.guestVersion) return;
+    const id = pointer.split(":")[0];
+    if (!/^[A-Za-z0-9_-]{43}$/.test(id)) return;
+    const epoch = state.epoch;
+    const response = await fetch(API + "/chat/" + id, {
+      credentials: "include",
+      headers: { "X-WP-Nonce": WP_NONCE },
+      cache: "no-store",
+    });
+    const data = response.ok ? await response.json() : null;
+    if (epoch !== state.epoch || pointer !== guestPointer() || (state.busy && !allowBusy)) return;
+    if (await loadConfig() || epoch !== state.epoch || pointer !== guestPointer() ||
+        (state.busy && !allowBusy)) return;
+
+    if ([401, 403, 404].includes(response.status)) {
+      saveGuestPointer(null);
+      if (state.conversationId === id) resetConversation(GREETING);
+      return;
+    }
+    if (!response.ok) return;
+    state.conversationId = id;
+    state.guestVersion = pointer;
+    log.replaceChildren();
+    addMessage("bot", GREETING);
+    data.turns.forEach(turn => {
+      addMessage("user", turn.message);
+      addReply(turn);
+    });
+  }
+
   async function loadConfig() {
     const response = await fetch(API + "/session/config", {
       credentials: "include",
@@ -303,6 +359,7 @@
       const changed = state.wpSessionKey !== null && state.wpSessionKey !== config.session_key;
       state.wpSessionKey = config.session_key;
       state.wpAuthenticated = config.authenticated;
+      if (config.authenticated && guestPointer()) saveGuestPointer(null);
       accountLink.hidden = config.authenticated;
       logoutLink.hidden = !config.authenticated;
       accountLink.href = config.login_url;
@@ -353,9 +410,7 @@
     state.token = null;
     state.customerLabel = null;
     setSessionLabel();
-    resetConversation(
-      "Ciao! Posso aiutarti su prodotti, spedizioni e resi. Per lo stato di un ordine serve l'accesso."
-    );
+    resetConversation(GREETING);
   }
 
   async function ask(message) {
@@ -364,13 +419,16 @@
     if (initialEpoch !== state.epoch) return;
     if (WP_NONCE) {
       try {
-        if (await loadConfig()) addMessage("user", message);
+        await loadConfig();
       } catch (error) {
         expiredSession(error.message);
         return;
       }
     }
+    // A temporary history read failure still allows the existing chat to be used.
+    await restoreGuest(true).catch(() => {});
     const epoch = state.epoch;
+    addMessage("user", message);
     const headers = { "Content-Type": "application/json" };
     if (state.token) headers.Authorization = "Bearer " + state.token;
     if (WP_NONCE) headers["X-WP-Nonce"] = WP_NONCE;
@@ -389,6 +447,15 @@
         return;
       }
       if ([404, 409].includes(response.status)) {
+        const problem = await response.json();
+        if (epoch !== state.epoch) return;
+        if (response.status === 409 && problem.detail === "Conversazione occupata") {
+          addMessage("error", "La chat sta rispondendo in un'altra scheda. Riprova tra poco.");
+          return;
+        }
+        if (state.wpSessionKey === "guest" && guestPointer() === state.guestVersion) {
+          saveGuestPointer(null);
+        }
         resetConversation("Conversazione scaduta o conclusa: invia di nuovo la domanda.");
         return;
       }
@@ -411,9 +478,10 @@
       }
       if (epoch !== state.epoch) return;
       state.conversationId = data.conversation_id;
-      addMessage("bot", data.reply, data.sources);
-      addSources(data.sources);
-      addProducts(data.products);
+      if (state.wpSessionKey === "guest") {
+        saveGuestPointer(data.conversation_id + ":" + Date.now());
+      }
+      addReply(data);
     } catch (error) {
       if (epoch !== state.epoch) return;
       addMessage("error", "L'assistente non è disponibile. Riprova tra poco.");
@@ -425,8 +493,10 @@
     panel.dataset.open = String(state.open);
     launcher.setAttribute("aria-expanded", String(state.open));
     launcher.setAttribute("aria-label", state.open ? "Chiudi la chat di assistenza" : "Apri la chat di assistenza");
-    if (state.open) input.focus();
-    else launcher.focus();
+    if (state.open) {
+      input.focus();
+      configReady.then(() => restoreGuest()).catch(() => {});
+    } else launcher.focus();
   }
 
   launcher.addEventListener("click", function () { setOpen(!state.open); });
@@ -456,13 +526,19 @@
     form.setAttribute("aria-busy", "true");
     status.textContent = "Sto cercando una risposta…";
     input.value = "";
-    addMessage("user", message);
-    await ask(message);
-    state.busy = false;
-    send.disabled = false;
-    form.setAttribute("aria-busy", "false");
-    status.textContent = "";
-    if (state.open && document.activeElement === send) input.focus();
+    // Shared browsers serialize the first request too, before a guest cookie exists.
+    try {
+      await configReady;
+      const locks = state.wpSessionKey === "guest" && window.navigator?.locks;
+      if (locks) await locks.request(GUEST_CHAT, () => ask(message));
+      else await ask(message);
+    } finally {
+      state.busy = false;
+      send.disabled = false;
+      form.setAttribute("aria-busy", "false");
+      status.textContent = "";
+      if (state.open && document.activeElement === send) input.focus();
+    }
   });
 
   setSessionLabel();
@@ -472,7 +548,12 @@
   });
   if (WP_NONCE && window.addEventListener) {
     ["focus", "pageshow"].forEach(event => window.addEventListener(event, () => {
-      loadConfig().catch(error => expiredSession(error.message));
+      loadConfig()
+        .then(() => { if (state.open && !state.busy) return restoreGuest().catch(() => {}); })
+        .catch(error => expiredSession(error.message));
     }));
+    window.addEventListener("storage", event => {
+      if (event.key === GUEST_CHAT && state.open && !state.busy) restoreGuest().catch(() => {});
+    });
   }
 })();
