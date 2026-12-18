@@ -123,7 +123,10 @@ non si conferma nemmeno che quell'ordine esista.
 
 ## Avvio
 
-Il Compose usa **WordPress 7.1.4 e PHP 8.5.12**, con immagini bloccate per digest,
+La [demo online](https://demo.emilianogastaldo.it/) usa **WordPress 7.2 e PHP
+8.5.14** sul VPS. Versioni verificate il 18 dicembre 2026.
+
+Il Compose per l'avvio locale usa **WordPress 7.1.4 e PHP 8.5.12**, con immagini bloccate per digest,
 e il seed installa **WooCommerce 11.2.2**. Anche WP-CLI usa PHP 8.5.12.
 [Verifica aggiornamento WooCommerce e studio MCP](docs/woocommerce-mcp.md).
 Per una demo preesistente, cambiare immagine non aggiorna automaticamente il core

@@ -72,6 +72,36 @@ l'assistente non può stabilire con certezza la scadenza.
 | SQLite per le conversazioni | Consente la ripresa dopo riavvio del backend senza un nuovo servizio; il deployment resta a singolo worker. |
 | Ricerca ibrida opzionale | È già implementata; attivarla richiede un confronto sul corpus, non basta che sia una tecnica più avanzata. |
 
+### Perché abbiamo scelto un VPS per Trama
+
+Nell’esercizio del Master abbiamo pubblicato API e frontend su Fly.io. Fly.io
+distribuisce applicazioni costruite da un Dockerfile o da un’immagine già pronta.
+Per ospitare l’intera demo di Trama avremmo dovuto adattare lo stack Compose
+alle app e alla rete privata di Fly.io e configurare i volumi persistenti dei
+servizi che conservano dati. [Docker su Fly.io](https://fly.io/docker/) ·
+[Rete privata di Fly.io](https://fly.io/docs/networking/private-networking/) ·
+[Volumi di Fly.io](https://fly.io/volumes/)
+
+Sul VPS OVHcloud riusiamo il modello Docker Compose con cui il progetto gira
+in locale. WordPress/WooCommerce, FastAPI, MariaDB e ChromaDB si parlano sulla
+rete Docker. I volumi conservano ordini, catalogo, indice e conversazioni.
+Caddy gestisce HTTPS e la password che protegge l’accesso alla demo.
+Sul VPS ho verificato **WordPress 7.2 e PHP 8.5.14** il 18 dicembre 2026.
+
+Il VPS ci ha permesso di pubblicare tutto su un’unica macchina con poche
+modifiche al deploy. In cambio gestiamo noi aggiornamenti del sistema, backup
+e ripristino. Se la macchina si ferma, si ferma l’intera demo. GitHub Actions
+aggiorna FastAPI su richiesta, dopo il passaggio della CI e l’approvazione
+del deploy. [Workflow su GitHub](https://github.com/emilianogastaldo/woo-rag-assistant/blob/main/.github/workflows/deploy-demo.yml)
+
+**Risposta per l’orale**
+
+> A lezione abbiamo pubblicato API e frontend su Fly.io. Per Trama avevo già
+> quattro servizi che funzionavano insieme in Docker Compose, con volumi per
+> i dati. Un VPS mi ha permesso di riusare quello stack e di mettere HTTPS e
+> password davanti allo shop con Caddy. Mi occupo io della manutenzione del
+> server, mentre il deploy di FastAPI passa da GitHub Actions.
+
 ### Il contributo della lezione 12
 
 La lezione riunisce chat con memoria persistente, documenti propri, strumenti sui
