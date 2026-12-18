@@ -40,6 +40,14 @@ plugin_check(wrag_chat($request)->get_status() === 200, 'chat bridge response');
 plugin_check(isset($requests[1][1]['headers']['Authorization']), 'server assertion forwarded');
 $routes = rest_get_server()->get_routes();
 plugin_check(isset($routes['/woo-rag/v1/chat']), 'routes registered');
+$history_id = str_repeat('a', 43);
+$history_request = new WP_REST_Request('GET', '/woo-rag/v1/chat/' . $history_id);
+$history_request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
+$history_response = rest_do_request($history_request);
+plugin_check($history_response->get_status() === 200, 'history route dispatches');
+plugin_check($requests[2][0] === 'http://backend.internal:8000/chat/' . $history_id
+    && $requests[2][1]['method'] === 'GET', 'history proxy target and method');
+
 ob_start(); do_action('wp_footer'); $html = ob_get_clean();
 plugin_check(str_contains($html, '/plugins/woo-rag-assistant/widget/chat.js'), 'bundled asset URL');
 plugin_check(!str_contains($html, str_repeat('s', 32)), 'secret absent from frontend');

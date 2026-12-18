@@ -310,7 +310,9 @@ async def chat(
                 str(session.customer_id) if session else "",
             ):
                 message = redact(req.message)
-                result = await answer(message, session=session, history=list(conversation.history))
+                history = [m.model_copy(update={"response_metadata": {}})
+                           for m in conversation.history]
+                result = await answer(message, session=session, history=history)
                 if usage.outcome != "daily_limit":
                     usage.outcome = ("fallback" if result.reply == FALLBACK_REPLY else
                                      "uncited" if result.reply == UNCITED_REPLY else "answered")
@@ -323,7 +325,10 @@ async def chat(
                 ]
                 products = [CatalogProduct.model_validate(redact_values(product.model_dump()))
                             for product in result.products]
-                request.app.state.conversations.commit(conversation, message, result.reply)
+                request.app.state.conversations.commit(conversation, message, result.reply, {
+                    "sources": [source.model_dump(mode="json") for source in sources],
+                    "products": [product.model_dump(mode="json") for product in products],
+                })
             if session is None:
                 response.set_cookie(
                     "wrag_guest",
@@ -347,6 +352,36 @@ async def chat(
             request.app.state.conversations.release(conversation)
         if owns_client:
             await woo.aclose()
+
+
+@app.get("/chat/{conversation_id}")
+async def read_conversation(
+    request: Request,
+    conversation_id: str = Path(pattern=r"^[A-Za-z0-9_-]{43}$"),
+    authorization: str | None = Header(default=None),
+):
+    woo = getattr(request.app.state, "woo_client", None)
+    if woo is None:
+        async with WooClient() as client:
+            owner, _, _, _ = await _conversation_owner(
+                authorization, request.cookies.get("wrag_guest"), client, allow_new_guest=False,
+            )
+    else:
+        owner, _, _, _ = await _conversation_owner(
+            authorization, request.cookies.get("wrag_guest"), woo, allow_new_guest=False,
+        )
+    history = request.app.state.conversations.read(conversation_id, owner).history
+    turns = []
+    remaining = 60_000
+    # Keep the newest complete turns within the WordPress proxy response limit.
+    for index in range(len(history) - 2, -1, -2):
+        user, assistant = history[index:index + 2]
+        turn = {"message": user.content, "reply": assistant.content, **assistant.response_metadata}
+        remaining -= len(JSONResponse(turn).body) + 1
+        if remaining < 0:
+            break
+        turns.append(turn)
+    return JSONResponse({"turns": turns[::-1]}, headers={"Cache-Control": "no-store, private"})
 
 
 @app.delete("/chat/{conversation_id}", status_code=204)

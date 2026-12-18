@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.agent import AgentResult
 from app.auth.session import Session, issue_token
+from app.conversations import MemoryConversationStore
 
 
 @pytest.fixture
@@ -124,3 +125,27 @@ def test_history_autorevole_server(client: TestClient, stub_answer):
 
 def test_messaggio_vuoto_rifiutato(client: TestClient, stub_answer):
     assert client.post("/chat", json={"message": ""}).status_code == 422
+
+
+def test_guest_can_restore_only_own_conversation(client: TestClient, stub_answer, monkeypatch):
+    now = [0]
+    store = MemoryConversationStore(clock=lambda: now[0])
+    monkeypatch.setattr(main.app.state, "conversations", store)
+    first = client.post("/chat", json={"message": "spedizione?"}).json()
+    path = "/chat/" + first["conversation_id"]
+
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store, private"
+    assert response.json() == {"turns": [{
+        "message": "spedizione?", "reply": first["reply"],
+        "sources": first["sources"], "products": first["products"],
+    }]}
+    assert len(stub_answer) == 1
+
+    other = TestClient(main.app)
+    assert other.get(path).status_code == 401
+    other.post("/chat", json={"message": "altra chat"})
+    assert other.get(path).status_code == 404
+    now[0] += main.settings.conversation_ttl_seconds
+    assert client.get(path).status_code == 404

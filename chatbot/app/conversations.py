@@ -37,7 +37,10 @@ class Conversation:
 
 class ConversationStore(Protocol):
     def acquire(self, conversation_id: str | None, owner: str) -> Conversation: ...
-    def commit(self, conversation: Conversation, message: str, reply: str) -> None: ...
+    def read(self, conversation_id: str, owner: str) -> Conversation: ...
+    def commit(
+        self, conversation: Conversation, message: str, reply: str, details: dict | None = None,
+    ) -> None: ...
     def release(self, conversation: Conversation) -> None: ...
     def reserve_usage(self, units: int, limit: int) -> None: ...
     def purge_expired(self) -> None: ...
@@ -53,9 +56,7 @@ class MemoryConversationStore:
         self.purge_expired()
         now = self.clock()
         if conversation_id is not None:
-            row = self.rows.get(conversation_id)
-            if row is None or row.owner != owner or row.expires <= now:
-                raise ConversationError(404, "Conversazione non disponibile")
+            row = self.read(conversation_id, owner)
         else:
             if len(self.rows) >= settings.conversation_capacity:
                 raise ConversationError(503, "Conversazioni temporaneamente esaurite")
@@ -70,11 +71,22 @@ class MemoryConversationStore:
         row.busy = True
         return row
 
-    def commit(self, conversation: Conversation, message: str, reply: str) -> None:
+    def read(self, conversation_id: str, owner: str) -> Conversation:
+        row = self.rows.get(conversation_id)
+        if row is None or row.owner != owner or row.expires <= self.clock():
+            raise ConversationError(404, "Conversazione non disponibile")
+        return row
+
+    def commit(
+        self, conversation: Conversation, message: str, reply: str, details: dict | None = None,
+    ) -> None:
         if conversation.expires <= self.clock():
             return
         conversation.turns += 1
-        conversation.history.extend([HumanMessage(content=message), AIMessage(content=reply)])
+        conversation.history.extend([
+            HumanMessage(content=message),
+            AIMessage(content=reply, response_metadata=details or {}),
+        ])
         while (
             sum(len(m.content.encode()) for m in conversation.history) > settings.history_max_bytes
         ):
@@ -128,8 +140,9 @@ class SQLiteConversationStore(MemoryConversationStore):
                     "SELECT id, owner, expires, turns, history FROM conversations"
                 ):
                     messages = [
-                        (HumanMessage if i % 2 == 0 else AIMessage)(content=content)
-                        for i, content in enumerate(json.loads(history))
+                        AIMessage(**entry) if isinstance(entry, dict)
+                        else (HumanMessage if i % 2 == 0 else AIMessage)(content=entry)
+                        for i, entry in enumerate(json.loads(history))
                     ]
                     self.rows[cid] = Conversation(cid, owner, expires, messages, turns)
         except BaseException:
@@ -161,17 +174,23 @@ class SQLiteConversationStore(MemoryConversationStore):
                        (conversation_id, owner))
         super().delete(conversation_id, owner)
 
-    def commit(self, conversation: Conversation, message: str, reply: str) -> None:
+    def commit(
+        self, conversation: Conversation, message: str, reply: str, details: dict | None = None,
+    ) -> None:
         if conversation.expires <= self.clock():
             self.purge_expired()
             return
         candidate = replace(conversation, history=list(conversation.history))
-        super().commit(candidate, message, reply)
+        super().commit(candidate, message, reply, details)
         with self._database() as db:
             db.execute(
                 "INSERT OR REPLACE INTO conversations VALUES (?, ?, ?, ?, ?)",
                 (candidate.id, candidate.owner, candidate.expires, candidate.turns,
-                 json.dumps([m.content for m in candidate.history], ensure_ascii=False)),
+                 json.dumps([
+                     {"content": m.content, "response_metadata": m.response_metadata}
+                     if m.response_metadata else m.content
+                     for m in candidate.history
+                 ], ensure_ascii=False)),
             )
         conversation.history = candidate.history
         conversation.turns = candidate.turns

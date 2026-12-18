@@ -450,8 +450,10 @@ per non registrare query string; configurare allo stesso modo eventuali proxy.
 Inviare `POST /chat` con `{"message":"...","conversation_id":null}` per iniziare;
 nei turni successivi usare il `conversation_id` della risposta. Il server rifiuta
 `history`, ruoli e qualsiasi altro campo extra con 422 senza riflettere il payload.
-Il widget conserva solo il token e l'ID in memoria; login/logout azzerano anche il
-contenuto visibile e scartano le risposte pendenti della sessione precedente.
+Il token della demo locale resta in memoria. In WordPress, il widget ospite
+conserva nel browser solo il riferimento alla conversazione. Login e logout
+azzerano il contenuto visibile e scartano le risposte pendenti della sessione
+precedente.
 
 Per clienti autenticati serve `Authorization: Bearer ...`. Ogni emissione del token
 ha un nonce distinto: una nuova sessione, anche dello stesso cliente, non può
@@ -502,16 +504,18 @@ Le conversazioni sono salvate in **SQLite** dopo ogni turno completato. Un
 riavvio/reload del backend conserva history, owner, scadenza assoluta e contatore
 dei turni. Compose monta il volume `conversation_state`; nell'avvio Python locale
 `CONVERSATION_DB_PATH` indica il file (default `state/conversations.sqlite3`).
-La ripresa richiede lo stesso token/cookie valido e il `conversation_id`: il widget
-li conserva in memoria, quindi ricaricare la pagina avvia una nuova chat.
+La ripresa richiede il `conversation_id` e la stessa sessione valida.
+In WordPress, il widget ospite usa `GET /chat/{conversation_id}` tramite il
+bridge per recuperare messaggi, fonti e schede prodotto quando si apre la chat
+su un'altra pagina o scheda dello stesso browser.
 
 Avviare un solo worker: un lock POSIX sul database impedisce a due processi di
 usare contemporaneamente lo stesso store. Cache e rate limiter restano in memoria
 e si azzerano al riavvio. Le conversazioni scadute vengono eliminate all'avvio,
 all'acquisizione e ogni 60 s anche senza chat (`CONVERSATION_PURGE_INTERVAL_SECONDS`);
 un turno interrotto o terminato dopo il TTL non viene salvato. SQLite contiene
-solo messaggi utente e risposte finali già redatti, più il digest dell'owner; il
-file non è cifrato. Proteggere volume e backup come dati di conversazione. Il file
+messaggi utente e risposte finali già redatti, fonti, schede prodotto e digest
+dell'owner. Il file non è cifrato. Proteggere volume e backup come dati di conversazione. Il file
 e il lock sono creati con permessi `0600`; un errore di salvataggio restituisce 503.
 
 Nello stesso file SQLite, `daily_usage` conserva solo giorno UTC e unità aggregate:
