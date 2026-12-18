@@ -141,6 +141,12 @@ def test_guest_can_restore_only_own_conversation(client: TestClient, stub_answer
         "message": "spedizione?", "reply": first["reply"],
         "sources": first["sources"], "products": first["products"],
     }]}
+    conversation = store.rows[first["conversation_id"]]
+    pending = store.acquire(conversation.id, conversation.owner)
+    try:
+        assert client.get(path).json() == {**response.json(), "pending": True}
+    finally:
+        store.release(pending)
     assert len(stub_answer) == 1
 
     other = TestClient(main.app)

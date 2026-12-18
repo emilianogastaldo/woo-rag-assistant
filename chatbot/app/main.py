@@ -370,7 +370,8 @@ async def read_conversation(
         owner, _, _, _ = await _conversation_owner(
             authorization, request.cookies.get("wrag_guest"), woo, allow_new_guest=False,
         )
-    history = request.app.state.conversations.read(conversation_id, owner).history
+    conversation = request.app.state.conversations.read(conversation_id, owner)
+    history = conversation.history
     turns = []
     remaining = 60_000
     # Keep the newest complete turns within the WordPress proxy response limit.
@@ -381,7 +382,8 @@ async def read_conversation(
         if remaining < 0:
             break
         turns.append(turn)
-    return JSONResponse({"turns": turns[::-1]}, headers={"Cache-Control": "no-store, private"})
+    result = {"turns": turns[::-1], **({"pending": True} if conversation.busy else {})}
+    return JSONResponse(result, headers={"Cache-Control": "no-store, private"})
 
 
 @app.delete("/chat/{conversation_id}", status_code=204)
