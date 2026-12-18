@@ -1,5 +1,6 @@
 """Persistenza e confini della chat dopo riavvio, con rete bloccata da conftest."""
 
+import json
 import sqlite3
 from unittest.mock import AsyncMock
 
@@ -142,3 +143,30 @@ def test_commit_error_returns_503_and_releases_conversation(tmp_path, monkeypatc
         assert response.json() == {"detail": "Conversazioni temporaneamente non disponibili"}
         row = main.app.state.conversations.rows[cid]
         assert not row.busy and row.turns == 1
+
+
+def test_previous_binary_can_open_and_replace_a_conversation(tmp_path):
+    path = tmp_path / "chat.sqlite3"
+    store = SQLiteConversationStore(path)
+    try:
+        row = store.acquire(None, "owner")
+        store.commit(row, "ciao", "risposta", {"sources": ["synthetic"]})
+    finally:
+        store.close()
+
+    with sqlite3.connect(path) as old_db:
+        old_row = old_db.execute("SELECT * FROM conversations").fetchone()
+        assert old_row is not None
+        assert json.loads(old_row[-1]) == ["ciao", "risposta"]
+        old_db.execute(
+            "INSERT OR REPLACE INTO conversations VALUES (?, ?, ?, ?, ?)",
+            (*old_row[:3], 2, json.dumps(["ciao", "risposta", "ancora", "ok"])),
+        )
+
+    store = SQLiteConversationStore(path)
+    try:
+        history = store.read(row.id, "owner").history
+        assert [message.content for message in history] == ["ciao", "risposta", "ancora", "ok"]
+        assert all(not message.response_metadata for message in history)
+    finally:
+        store.close()

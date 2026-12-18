@@ -132,16 +132,29 @@ class SQLiteConversationStore(MemoryConversationStore):
                     id TEXT PRIMARY KEY, owner TEXT NOT NULL, expires REAL NOT NULL,
                     turns INTEGER NOT NULL, history TEXT NOT NULL
                 )""")
+                db.execute("""CREATE TABLE IF NOT EXISTS conversation_details (
+                    id TEXT PRIMARY KEY, history_details TEXT NOT NULL
+                )""")
+                # Old binaries also clear stale details on replacement or deletion.
+                for operation in ("INSERT", "DELETE"):
+                    row_name = "NEW" if operation == "INSERT" else "OLD"
+                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS clear_details_{operation.lower()}
+                        AFTER {operation} ON conversations BEGIN
+                        DELETE FROM conversation_details WHERE id = {row_name}.id;
+                    END""")
                 db.execute("""CREATE TABLE IF NOT EXISTS daily_usage (
                     day TEXT PRIMARY KEY, units INTEGER NOT NULL
                 )""")
                 db.execute("DELETE FROM conversations WHERE expires <= ?", (self.clock(),))
-                for cid, owner, expires, turns, history in db.execute(
-                    "SELECT id, owner, expires, turns, history FROM conversations"
-                ):
+                for cid, owner, expires, turns, history, details in db.execute("""
+                    SELECT conversations.id, owner, expires, turns, history, history_details
+                    FROM conversations LEFT JOIN conversation_details USING (id)
+                """):
+                    metadata = json.loads(details) if details else {}
                     messages = [
                         AIMessage(**entry) if isinstance(entry, dict)
-                        else (HumanMessage if i % 2 == 0 else AIMessage)(content=entry)
+                        else HumanMessage(content=entry) if i % 2 == 0
+                        else AIMessage(content=entry, response_metadata=metadata.get(str(i), {}))
                         for i, entry in enumerate(json.loads(history))
                     ]
                     self.rows[cid] = Conversation(cid, owner, expires, messages, turns)
@@ -186,12 +199,17 @@ class SQLiteConversationStore(MemoryConversationStore):
             db.execute(
                 "INSERT OR REPLACE INTO conversations VALUES (?, ?, ?, ?, ?)",
                 (candidate.id, candidate.owner, candidate.expires, candidate.turns,
-                 json.dumps([
-                     {"content": m.content, "response_metadata": m.response_metadata}
-                     if m.response_metadata else m.content
-                     for m in candidate.history
-                 ], ensure_ascii=False)),
+                 json.dumps([m.content for m in candidate.history], ensure_ascii=False)),
             )
+            details_by_turn = {
+                i: m.response_metadata for i, m in enumerate(candidate.history)
+                if m.response_metadata
+            }
+            if details_by_turn:
+                db.execute(
+                    "INSERT INTO conversation_details VALUES (?, ?)",
+                    (candidate.id, json.dumps(details_by_turn, ensure_ascii=False)),
+                )
         conversation.history = candidate.history
         conversation.turns = candidate.turns
 
