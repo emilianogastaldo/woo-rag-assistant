@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool, ToolException
@@ -49,6 +51,12 @@ from app.tools.orders import OrderList as ElencoOrdini
 from app.tools.orders import OrderLookup as StatoOrdine
 from app.tools.orders import OrderService
 from app.usage import record_model_usage, reserve_provider_units
+
+# shortcut: riconosce le forme di reso esplicite; estendere sui casi reali mancanti.
+RETURN_INTENT = re.compile(
+    r"\b(?:res[oi]|restitui\w*|render(?:e|l[oaie]))\b", re.IGNORECASE
+)
+POLICY_TOOL = "cerca_informazioni_negozio"
 
 BASE_PROMPT = """Sei l'assistente clienti di un negozio online WooCommerce.
 Rispondi in italiano, in modo cortese, conciso e concreto. Oggi è il {today}.
@@ -254,7 +262,7 @@ def build_toolset(
         ),
         StructuredTool.from_function(
             coroutine=cerca_informazioni,
-            name="cerca_informazioni_negozio",
+            name=POLICY_TOOL,
             description=(
                 "Cerca nella knowledge base del negozio: descrizioni prodotti, policy di "
                 "spedizione, condizioni di reso e rimborso, FAQ. Da usare per ogni domanda "
@@ -464,15 +472,30 @@ async def _answer(
                     "tool_calls": redact_values(ai_message.tool_calls),
                 }
             )
-            messages.append(ai_message)
-
             if ai_message.invalid_tool_calls:
                 return AgentResult(reply=FALLBACK_REPLY, tools_used=used)
 
-            tool_calls = getattr(ai_message, "tool_calls", None)
+            tool_calls = ai_message.tool_calls
+            names = {call["name"] for call in tool_calls}
+            if (
+                "stato_ordine" in names
+                and "stato_ordine" in by_name
+                and POLICY_TOOL in by_name
+                and POLICY_TOOL not in names
+                and POLICY_TOOL not in used
+                and RETURN_INTENT.search(message)
+            ):
+                tool_calls.append({
+                    "name": POLICY_TOOL,
+                    "args": {"domanda": "Condizioni e termini della policy di reso e rimborso"},
+                    "id": f"call_{uuid4().hex}",
+                    "type": "tool_call",
+                })
+            messages.append(ai_message)
+
             if not tool_calls:
                 reply, sources = validate_citations(redact(_as_text(ai_message.content)), chunks)
-                if "cerca_informazioni_negozio" in used and not sources:
+                if POLICY_TOOL in used and not sources:
                     reply = FALLBACK_REPLY if service_failure else UNCITED_REPLY
                 return AgentResult(
                     reply=reply or FALLBACK_REPLY, sources=sources, tools_used=used,
@@ -517,7 +540,7 @@ async def _answer(
                         failure = exc.kind
                         output = tool_failure_message(failure)
                         service_failure = True
-                        if name == "cerca_informazioni_negozio":
+                        if name == POLICY_TOOL:
                             chunks.clear()
                 log_event(
                     event="tool",

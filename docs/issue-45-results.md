@@ -10,6 +10,7 @@ strumenti nei resi e la risposta neutra per un ordine assente o altrui.
 Stessi 34 casi, tre ripetizioni, corpus e sessioni sintetici della baseline #17.
 Modelli `gpt-4.1-mini` e `text-embedding-3-small`, stessa configurazione di
 retrieval. Il runner ha verificato la compatibilità dei JSON di confronto.
+La colonna «Prompt candidato» misura il commit `3288a07`.
 
 | Metrica | Baseline #17 | Prompt candidato | Seconda variante |
 | --- | ---: | ---: | ---: |
@@ -37,5 +38,20 @@ live hanno un costo stimato di **0,286 USD** dai token riportati, senza
 richieste con usage mancante. I report JSON misurano il comportamento su
 fixture sintetiche. Restano locali in `evals/results/` e sono ignorati da Git.
 
-L'issue rimane aperta per la composizione deterministica dei casi misti,
-la verifica dei casi FAQ e un nuovo confronto live.
+## Recupero della policy nei casi misti
+
+Se il modello consulta un ordine e il messaggio contiene una richiesta
+esplicita di reso, il backend aggiunge la ricerca della policy quando il
+modello non ha già richiesto una ricerca documentale. La query aggiunta è
+generica e non include il numero d'ordine. Il modello riceve sia le
+condizioni di reso sia i dati dell'ordine, filtrati per il cliente della
+sessione. La scadenza si calcola solo a partire dalla consegna verificata.
+
+I test offline coprono le due formulazioni dei casi misti, la consegna
+verificata o mancante, l'isolamento tra clienti e l'attribuzione della
+policy. Verificano anche che il backend non aggiunga una ricerca quando
+il modello ne ha già chiesta una. La verifica della risposta generata nei
+casi misti e delle FAQ resta da fare con un nuovo confronto live.
+
+Con il recupero automatico sono passati 421 test backend, 102 turni
+del benchmark con risposte simulate e Ruff sui file Python modificati.

@@ -98,7 +98,7 @@ async def test_multiple_rag_calls_keep_only_cited_chunks_and_no_duplicates():
 
 async def test_order_and_rag_preserve_data_and_attribute_only_policy():
     llm = FakeLLM(
-        call("stato_ordine", numero_ordine=22), call(domanda="resi"),
+        call("stato_ordine", numero_ordine=22),
         AIMessage(content=f"Ordine #22. Reso entro 30 giorni dalla consegna. [{IDS[2]}]"),
     )
     result = await answer(
@@ -114,12 +114,13 @@ async def test_mixed_reply_without_citations_also_abstains():
     result = await answer(
         "reso 22", session=SESSION, toolset=make_toolset(session=SESSION),
         llm=FakeLLM(
-            call("stato_ordine", numero_ordine=22), call(domanda="resi"),
+            call(domanda="resi"), call("stato_ordine", numero_ordine=22),
             AIMessage(content="Ordine #22: puoi renderlo per sempre."),
         ),
     )
     assert result.reply == UNCITED_REPLY
     assert result.sources == []
+    assert result.tools_used == [RAG, "stato_ordine"]
 
 
 @pytest.mark.parametrize("data_only", [True, False])
