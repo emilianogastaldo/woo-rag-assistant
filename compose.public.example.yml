@@ -1,0 +1,61 @@
+# Esempio del file aggiuntivo usato sul VPS con docker-compose.yml.
+# Solo Caddy pubblica porte sulla macchina. Gli altri servizi comunicano
+# attraverso la rete di Compose usando i nomi dei servizi.
+services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DEMO_DOMAIN: ${DEMO_DOMAIN:?Imposta il dominio della demo}
+      DEMO_PASSWORD_HASH: ${DEMO_PASSWORD_HASH:?Imposta l’hash della password Caddy}
+    volumes:
+      - ${DEMO_CADDYFILE:-./deploy/demo/Caddyfile.example}:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  wordpress:
+    image: wordpress:7.2.0-php8.5-apache@sha256:96459fb55c87e5bab0a1d10db8d0d6b8f8b6d44f65d3debf9944278c00fa6680
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD:?Imposta la password del database}
+      WRAG_BRIDGE_SECRET: ${WRAG_BRIDGE_SECRET:?Imposta il secret del bridge}
+      WORDPRESS_CONFIG_EXTRA: |
+        if (isset($$_SERVER['HTTP_X_FORWARDED_PROTO']) &&
+            $$_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https') {
+            $$_SERVER['HTTPS'] = 'on';
+        }
+    volumes: !override
+      # Il plugin Woo RAG viene installato nel volume WordPress.
+      - wp_data:/var/www/html
+      - ./wordpress/trama:/var/www/html/wp-content/themes/trama:ro
+
+  db:
+    restart: unless-stopped
+    environment:
+      MARIADB_PASSWORD: ${DB_PASSWORD:?Imposta la password del database}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Imposta la password root del database}
+
+  chromadb:
+    restart: unless-stopped
+    ports: !reset []
+
+  chatbot-api:
+    restart: unless-stopped
+    ports: !reset []
+    command: !reset null
+    environment:
+      APP_ENV: production
+      DEMO_ENABLED: "false"
+      WRAG_BRIDGE_SECRET: ${WRAG_BRIDGE_SECRET:?Imposta il secret del bridge}
+    volumes: !override
+      - knowledge_state:/state/knowledge
+      - conversation_state:/state/conversations
+      - ./widget:/widget:ro
+
+volumes:
+  caddy_data:
+  caddy_config:
