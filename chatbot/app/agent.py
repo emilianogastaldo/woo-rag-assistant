@@ -93,6 +93,8 @@ Regole vincolanti:
 - Separa stato amministrativo dell'ordine e stato spedizione. Descrivi consegna
   o anomalie solo quando riportate dal tracking; l'assenza di dati non è un problema
   del corriere. Usa solo il link tracking restituito dal tool, senza costruirne altri.
+- Se il tool indica un bonifico in attesa di conferma, usalo per spiegare la
+  sospensione. L'attesa di conferma non prova che il cliente non abbia disposto il bonifico.
 """
 
 AUTHENTICATED_PROMPT = """

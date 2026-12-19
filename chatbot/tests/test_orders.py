@@ -27,6 +27,28 @@ async def test_ordine_proprio_viene_restituito():
     assert "Zaino Urban" in result
 
 
+@pytest.mark.parametrize(
+    ("status", "payment", "confirmed", "shows_pending_transfer"),
+    [
+        ("on-hold", "bacs", {"date_paid": None}, True),
+        ("on-hold", "bacs", {"date_paid": "2026-12-19T10:00:00"}, False),
+        ("on-hold", "bacs", {}, False),
+        ("on-hold", "stripe", {"date_paid": None}, False),
+        ("processing", "bacs", {"date_paid": None}, False),
+    ],
+)
+async def test_stato_ordine_riporta_il_bonifico_in_attesa_solo_con_evidenza(
+    status, payment, confirmed, shows_pending_transfer,
+):
+    order = make_order(36, CUSTOMER_A, status=status, payment_method=payment, **confirmed)
+    woo = FakeWooClient({"orders": [order]})
+
+    result = await OrderService(CUSTOMER_A, client=woo).get_order("36")
+    assert "Ordine #36" in result
+    pending_transfer = "in attesa di conferma della ricezione del bonifico" in result
+    assert pending_transfer is shows_pending_transfer
+
+
 async def test_query_sempre_filtrata_per_customer():
     """Il filtro di autorizzazione sta nella query, non nel prompt."""
     woo = FakeWooClient({"orders": [make_order(22, CUSTOMER_A)]})
