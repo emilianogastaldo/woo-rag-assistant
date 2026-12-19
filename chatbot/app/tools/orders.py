@@ -105,6 +105,9 @@ def format_order(order: dict[str, Any]) -> str:
         f"Stato: {STATUS_LABELS.get(status, status)}",
         f"Data ordine: {_format_date(order.get('date_created')) or 'n/d'}",
     ]
+    if (status == "on-hold" and order.get("payment_method") == "bacs"
+            and "date_paid" in order and order["date_paid"] is None):
+        lines.append("Pagamento: in attesa di conferma della ricezione del bonifico bancario.")
     completed_at = _format_date(order.get("date_completed"))
     if completed_at:
         lines.append(f"Data completamento: {completed_at}")
