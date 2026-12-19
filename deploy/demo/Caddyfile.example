@@ -1,0 +1,6 @@
+{$DEMO_DOMAIN} {
+	basic_auth {
+		docenti {$DEMO_PASSWORD_HASH}
+	}
+	reverse_proxy wordpress:80
+}

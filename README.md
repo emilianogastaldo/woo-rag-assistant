@@ -137,6 +137,8 @@ non si conferma nemmeno che quell'ordine esista.
 
 La [demo online](https://demo.emilianogastaldo.it/) usa **WordPress 7.2 e PHP
 8.5.14** sul VPS. Versioni verificate il 18 dicembre 2026.
+L'[esempio Compose per il VPS](compose.public.example.yml) mostra come Caddy
+espone il negozio e come WordPress, FastAPI e i database comunicano sulla rete Docker.
 
 Il Compose per l'avvio locale usa **WordPress 7.1.4 e PHP 8.5.12**, con immagini bloccate per digest,
 e il seed installa **WooCommerce 11.2.2**. Anche WP-CLI usa PHP 8.5.12.

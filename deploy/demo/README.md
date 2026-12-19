@@ -1,5 +1,18 @@
 # Deploy della demo su VPS
 
+La demo usa [docker-compose.yml](../../docker-compose.yml) e un file
+aggiuntivo sul VPS. La repo contiene l'[esempio Compose](../../compose.public.example.yml)
+e il [Caddyfile di esempio](Caddyfile.example). Caddy pubblica le porte 80 e
+443, gestisce HTTPS e l'accesso alla demo e inoltra le richieste a WordPress.
+FastAPI, ChromaDB e MariaDB sono raggiunti tramite la rete Docker.
+
+Per visualizzare i servizi risultanti con Compose 2.24.4 o successivo,
+impostare le variabili richieste in un file di ambiente privato e usare:
+
+```bash
+docker compose --env-file .env -f docker-compose.yml -f compose.public.example.yml config --services
+```
+
 Dopo un aggiornamento di `main`, [Deploy demo VPS](../../.github/workflows/deploy-demo.yml)
 si avvia al completamento di CI o WordPress plugin. Il deploy parte quando
 entrambe le suite sono passate per lo stesso commit e il commit è ancora
