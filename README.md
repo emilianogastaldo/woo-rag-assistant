@@ -22,8 +22,20 @@ Per provare il progetto da un clone: [avvio guidato per docenti e assistenti AI]
 
 ## Architettura
 
-```
-Widget chat (JS) → Backend FastAPI → { ChromaDB | OpenAI | WooCommerce REST }
+```mermaid
+flowchart LR
+    Browser["Widget chat nel browser"] <-->|"Domande, risposte e fonti"| Bridge["Plugin WordPress"]
+    Bridge <-->|"Richieste della sessione"| API["FastAPI · agente e tool calling"]
+    API <-->|"Scelta degli strumenti e risposta"| Model["OpenAI"]
+    API <-->|"Ordini, prezzi e disponibilità"| Woo["API REST WooCommerce"]
+    API <-->|"RAG · passaggi e fonti"| Chroma[("ChromaDB")]
+    API <-->|"Cronologia della chat"| SQLite[("SQLite")]
+
+    subgraph Ingestion["Indicizzazione"]
+        Content["Descrizioni prodotti, FAQ e policy"] --> Chunks["Estrazione testo e chunking"]
+        Chunks --> Embeddings["Embedding OpenAI"]
+    end
+    Embeddings -->|"Chunk e vettori"| Chroma
 ```
 
 | Componente | File | Ruolo |
