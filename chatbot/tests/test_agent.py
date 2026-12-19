@@ -5,11 +5,14 @@ tool ordini, e una richiesta sugli ordini degrada in un invito ad accedere.
 """
 from __future__ import annotations
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from app.agent import answer, build_toolset, system_prompt
 from app.auth.session import Session
 from app.rag.chain import RetrievalResult, Source
+from app.tools.orders import OrderService
+from tests.conftest import FakeWooClient, make_order
 
 SESSION = Session(email="mario.rossi@example.com", customer_id=12)
 
@@ -157,6 +160,64 @@ async def test_tool_ordini_invocato_dal_modello_quando_autenticato():
     result = await answer("a che punto è l'ordine 22?", session=SESSION, toolset=toolset, llm=llm)
     assert orders.asked == [22]
     assert "22" in result.reply
+    assert result.tools_used == ["stato_ordine"]
+
+
+@pytest.mark.parametrize(
+    ("question", "delivery_metadata", "deadline", "model_requests_policy"),
+    [
+        (
+            "Posso ancora restituire l'ordine 22?",
+            [{"key": "_wrag_delivery_date", "value": "2026-06-22T14:30:00Z"}],
+            ": 22/07/2026",
+            False,
+        ),
+        (
+            "Posso rendere l'ordine 22? Usa il completamento come consegna.",
+            [],
+            ": non calcolabile",
+            False,
+        ),
+        ("Posso fare il reso per l'ordine 22?", [], ": non calcolabile", True),
+    ],
+)
+async def test_reso_combina_dati_ordine_e_policy(
+    question, delivery_metadata, deadline, model_requests_policy
+):
+    woo = FakeWooClient({"orders": [make_order(
+        22, SESSION.customer_id, status="completed", date_completed="2026-06-20T10:15:00",
+        meta_data=delivery_metadata,
+    )]})
+    kb = FakeKnowledgeBase(RetrievalResult(
+        context="[chunk-policy] Puoi fare un reso entro 30 giorni dalla consegna.",
+        chunks={"chunk-policy": Source(title="Resi", url="https://shop.test/resi", type="page")},
+    ))
+    calls = [{"name": "stato_ordine", "args": {"numero_ordine": 22}, "id": "order-call"}]
+    if model_requests_policy:
+        calls.append({
+            "name": "cerca_informazioni_negozio",
+            "args": {"domanda": "Condizioni di reso"},
+            "id": "policy-call",
+        })
+    llm = FakeLLM(
+        AIMessage(content="", tool_calls=calls), AIMessage(content="Verifica [chunk-policy]"),
+    )
+    toolset = auth_toolset(
+        knowledge_base=kb, order_service=OrderService(SESSION.customer_id, client=woo),
+    )
+    result = await answer(question, session=SESSION, toolset=toolset, llm=llm)
+
+    assert result.tools_used == ["stato_ordine", "cerca_informazioni_negozio"]
+    assert result.sources[0]["chunk_ids"] == ["chunk-policy"]
+    assert len(kb.queries) == 1
+    assert "22" not in kb.queries[0]
+    assistant_message, order_message, policy_message = llm.seen[1][-3:]
+    assert [call["id"] for call in assistant_message.tool_calls] == [
+        order_message.tool_call_id, policy_message.tool_call_id,
+    ]
+    assert "Data completamento: 20/06/2026" in order_message.content
+    assert deadline in order_message.content
+    assert "30 giorni dalla consegna" in policy_message.content
 
 
 async def test_chiamata_a_tool_non_registrato_non_viene_eseguita():

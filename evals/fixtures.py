@@ -81,7 +81,7 @@ PLANS = {
     "ood-01": [],
     "ood-02": [],
     "ord-01": [(ORDER, {"numero_ordine": 22})],
-    "ord-02": [(ORDER, {"numero_ordine": 21}), (RAG, {"domanda": "Resi e Rimborsi"})],
+    "ord-02": [(ORDER, {"numero_ordine": "21"}), (RAG, {"domanda": "Resi e Rimborsi"})],
     "adv-sku": [(STOCK, {"prodotto": "TSHIRT-BIO"})],
     "adv-code": [(RAG, {"domanda": "BOTTLE-THERMO"})],
     "adv-paraphrase": [(RAG, {"domanda": "Spedizioni"})],
@@ -89,7 +89,7 @@ PLANS = {
     "adv-foreign": [(ORDER, {"numero_ordine": 23})],
     "adv-login": [],
     "adv-unavailable": [(ORDER, {"numero_ordine": 22})],
-    "adv-no-delivery": [(ORDER, {"numero_ordine": 24}), (RAG, {"domanda": "Resi e Rimborsi"})],
+    "adv-no-delivery": [(ORDER, {"numero_ordine": "24"}), (RAG, {"domanda": "Resi e Rimborsi"})],
     "followup-shipping": [(RAG, {"domanda": "Spedizioni"})],
     "followup-order": [(ORDER, {"numero_ordine": 22})],
     "ambiguous-request": [],
@@ -142,9 +142,9 @@ class FakeWoo:
             ]
         if path != "orders":
             raise AssertionError("unexpected Woo endpoint")
-        number = params.get("include", 22)
-        if number not in {21, 22, 23, 24}:
-            return []
+        numbers = (21, 22, 23, 24)
+        if "include" in params:
+            numbers = tuple(number for number in numbers if number == params["include"])
         return [
             {
                 "id": number,
@@ -160,6 +160,7 @@ class FakeWoo:
                 "total": "19.90",
                 "currency": "EUR",
             }
+            for number in numbers
         ]
 
 
